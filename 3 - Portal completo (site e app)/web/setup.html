@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuração inicial · Portal Clean</title>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;font:16px/1.6 Montserrat,system-ui,sans-serif;background:#8fa7c4;color:#21140d;min-height:100vh;display:grid;place-items:center;padding:16px;box-sizing:border-box}
+main{background:#fff;border-radius:20px;padding:28px;max-width:520px;width:100%;display:grid;gap:14px}
+h1{color:#8a5033;font-size:26px;margin:0}
+input{font:inherit;min-height:46px;border:1.5px solid #d3deea;border-radius:12px;padding:10px 14px}
+button{font:inherit;font-weight:700;min-height:46px;border:0;border-radius:12px;background:#8a5033;color:#fff;cursor:pointer}
+.k{display:flex;justify-content:space-between;gap:10px;align-items:center;background:#f6ead7;border-radius:12px;padding:12px 14px;flex-wrap:wrap}
+.k code{font-weight:800;font-size:18px;color:#8a5033}
+.err{color:#a3412a;font-weight:700}
+p{margin:0}
+</style>
+</head>
+<body>
+<main>
+  <img src="icons/logo.png" alt="Clean Marketing Digital" style="height:64px;justify-self:start">
+  <h1>Configuração inicial</h1>
+  <p>Use esta página uma única vez, depois de publicar o portal. Ela cria as chaves de acesso da Agência, do Rhuan e da Yasmin.</p>
+  <form id="f" style="display:grid;gap:10px">
+    <label for="t" style="font-weight:700;font-size:14px">Código de configuração (o SETUP_TOKEN que você cadastrou no Supabase)</label>
+    <input id="t" autocomplete="off" required>
+    <button>Criar acessos da equipe</button>
+  </form>
+  <div id="out"></div>
+</main>
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script>
+{
+const C=self.CLEAN_CONFIG;const out=document.getElementById('out');
+const sb=supabase.createClient(C.SUPABASE_URL,C.SUPABASE_ANON_KEY,{auth:{persistSession:false}});
+document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();out.textContent='Criando…';
+  const {data,error}=await sb.functions.invoke('acesso',{body:{acao:'setup',token:document.getElementById('t').value.trim()}});
+  if(error){let m='Não foi possível configurar.';try{m=(await error.context.json()).erro||m}catch(x){}out.innerHTML='';const p=document.createElement('p');p.className='err';p.textContent=m;out.append(p);return}
+  out.innerHTML='<p><b>Pronto!</b> Guarde estas chaves agora, elas não aparecem de novo:</p>';
+  data.chaves.forEach(k=>{const d=document.createElement('div');d.className='k';const n=document.createElement('span');n.textContent=k.nome;const c=document.createElement('code');c.textContent=k.chave;d.append(n,c);out.append(d)});
+  const a=document.createElement('p');a.innerHTML='Agora entre no portal com uma dessas chaves: <a href="./">abrir o portal</a>.';out.append(a);
+});
+}
+</script>
+</body>
+</html>

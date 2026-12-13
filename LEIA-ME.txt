@@ -1,0 +1,17 @@
+CLEAN MARKETING DIGITAL - PORTAL (pacote completo)
+
+1 - Clean Equipe (Claude)
+    Ferramenta da equipe que roda dentro do Claude.
+    Link: https://claude.ai/artifact/F7qEYqXVCEVEerSYnG36ju
+    Os dados (clientes, conteudos, pagamentos) ficam guardados no Claude, nao neste zip.
+
+2 - Area do cliente (Claude)
+    Modelo da pagina de cada cliente. O gerar.py monta a pagina a partir dos dados da Clean Equipe.
+
+3 - Portal completo (site e app)
+    Versao para publicar com Supabase + Netlify (login por chave, lembretes, app instalavel).
+    Passo a passo: LEIA-ME.md dentro da pasta e o guia
+    https://claude.ai/artifact/SjKoydPuVuUwgRvKD1uxTJ
+
+4 - Prototipo
+    Primeira versao navegavel. Abra portal-clean.html no navegador.
