@@ -1,7 +1,7 @@
 // PORTAL CLEAN · função "ia"
 // Escreve as análises de métricas e as explicações de orçamento com o Claude.
 // Precisa do segredo ANTHROPIC_API_KEY (console.anthropic.com).
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from '@supabase/supabase-js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',

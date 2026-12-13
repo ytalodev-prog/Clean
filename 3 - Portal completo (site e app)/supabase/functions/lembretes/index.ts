@@ -7,7 +7,7 @@
 //  - pede o feedback do mês anterior nos 5 primeiros dias do mês.
 // Envia notificação no celular (app instalado) e, se configurado, e-mail (Resend).
 // Também responde ao app qual é o texto da última notificação (?ultimo=...).
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from '@supabase/supabase-js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',

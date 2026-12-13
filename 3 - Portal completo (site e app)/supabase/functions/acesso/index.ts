@@ -1,6 +1,6 @@
 // PORTAL CLEAN · função "acesso"
 // Cria e troca as chaves de acesso. Só a equipe usa (e a configuração inicial).
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient } from '@supabase/supabase-js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
