@@ -2,6 +2,11 @@
 // Sincroniza os agendamentos do portal com o Google Agenda.
 import { createClient } from "@supabase/supabase-js";
 
+declare const Deno: {
+  env: { get(name: string): string | undefined };
+  serve(handler: (req: Request) => Response | Promise<Response>): unknown;
+};
+
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -29,13 +34,6 @@ type Booking = JsonObject & {
   data: string;
   hora: string;
   gid?: string;
-};
-
-declare const Deno: {
-  env: {
-    get(name: string): string | undefined;
-  };
-  serve(handler: (req: Request) => Response | Promise<Response>): unknown;
 };
 
 const json = (body: JsonObject, status = 200) =>
