@@ -74,7 +74,7 @@ async function generateClientPortal({ docsPath, clientId, outputPath, assetsPath
       }
       continue;
     }
-    if (!(GLOBAL_KINDS.has(kind) && !owner) && !(CLIENT_KINDS.has(kind) && owner === clientId)) continue;
+    if (!(GLOBAL_KINDS.has(kind) && !pythonTruthy(owner)) && !(CLIENT_KINDS.has(kind) && owner === clientId)) continue;
 
     const body = isObject(document.data) ? JSON.parse(JSON.stringify(document.data)) : {};
     if (kind === 'client') {
@@ -100,7 +100,7 @@ async function generateClientPortal({ docsPath, clientId, outputPath, assetsPath
     });
   }
 
-  if (!client) throw new Error(`Cliente não encontrado: ${clientId}`);
+  if (!pythonTruthy(client)) throw new Error(`Cliente não encontrado: ${clientId}`);
   if (!pythonTruthy(client.stories)) {
     for (let index = docs.length - 1; index >= 0; index -= 1) {
       if (docs[index].kind === 'lab') docs.splice(index, 1);

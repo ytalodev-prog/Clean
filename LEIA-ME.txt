@@ -6,7 +6,7 @@ CLEAN MARKETING DIGITAL - PORTAL (pacote completo)
     Os dados (clientes, conteudos, pagamentos) ficam guardados no Claude, nao neste zip.
 
 2 - Area do cliente (Claude)
-    Modelo da pagina de cada cliente. O gerar.py monta a pagina a partir dos dados da Clean Equipe.
+    Modelo da pagina de cada cliente. O gerar.js monta a pagina a partir dos dados da Clean Equipe.
 
 3 - Portal completo (site e app)
     Versao para publicar com Supabase + Netlify (login por chave, lembretes, app instalavel).
