@@ -1,0 +1,13 @@
+{
+  "name": "portal-clean",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Portal da Clean Marketing Digital",
+  "scripts": {
+    "start": "node server.js",
+    "generate:client": "node \"2 - Area do cliente (Claude)/gerar.js\""
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

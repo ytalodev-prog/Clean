@@ -68,13 +68,27 @@ Deno.serve(async (req: Request) => {
     const { data: eu } = await admin.from('perfis').select('papel,client_id,nome').eq('user_id', u.user.id).maybeSingle();
     if (!eu) return json({ erro: 'Acesso não encontrado.' }, 403);
 
+    const body = await req.json().catch(() => ({}));
+    const acoes = new Set(['ocupados', 'criar', 'mover', 'cancelar']);
+    if (!acoes.has(body.acao)) return json({ erro: 'Ação inválida.' }, 400);
+
+    let doc: { id: string; client_id: string | null; data: Record<string, unknown> } | null = null;
+    if (body.acao !== 'ocupados') {
+      const id = String(body.id || '');
+      if (!id) return json({ erro: 'Agendamento não encontrado.' }, 404);
+      const resultado = await admin.from('docs').select('id,client_id,data').eq('id', id).eq('kind', 'booking').maybeSingle();
+      if (resultado.error) throw resultado.error;
+      doc = resultado.data;
+      if (!doc) return json({ erro: 'Agendamento não encontrado.' }, 404);
+      if (eu.papel === 'cliente' && doc.client_id !== eu.client_id) return json({ erro: 'Sem permissão.' }, 403);
+    }
+
     const bruto = Deno.env.get('GOOGLE_SERVICE_ACCOUNT');
     const cal = Deno.env.get('GOOGLE_CALENDAR_ID');
     if (!bruto || !cal) return json({ configurado: false, ocupados: [] });
     const token = await tokenGoogle(JSON.parse(bruto));
     const api = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal)}/events`;
     const H = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-    const body = await req.json().catch(() => ({}));
 
     if (body.acao === 'ocupados') {
       const de = String(body.de), ate = String(body.ate);
@@ -88,13 +102,15 @@ Deno.serve(async (req: Request) => {
       return json({ configurado: true, ocupados: j.calendars?.[cal]?.busy || [] });
     }
 
-    // criar, mover e cancelar: o agendamento precisa existir no portal
-    const { data: doc } = await admin.from('docs').select('id,client_id,data').eq('id', String(body.id || '')).eq('kind', 'booking').maybeSingle();
-    if (body.acao !== 'cancelar' && !doc) return json({ erro: 'Agendamento não encontrado.' }, 404);
-    if (doc && eu.papel === 'cliente' && doc.client_id !== eu.client_id) return json({ erro: 'Sem permissão.' }, 403);
-
     if (body.acao === 'cancelar') {
-      if (body.gid) await fetch(`${api}/${encodeURIComponent(String(body.gid))}`, { method: 'DELETE', headers: H });
+      const b = doc!.data as { gid?: string };
+      if (b.gid) {
+        const r = await fetch(`${api}/${encodeURIComponent(b.gid)}`, { method: 'DELETE', headers: H });
+        if (!r.ok && r.status !== 404) {
+          const j = await r.json().catch(() => ({}));
+          throw new Error(j?.error?.message || 'Falha ao cancelar o evento');
+        }
+      }
       return json({ ok: true });
     }
 
@@ -111,11 +127,16 @@ Deno.serve(async (req: Request) => {
     if (body.acao === 'mover' && b.gid) {
       const r = await fetch(`${api}/${encodeURIComponent(b.gid)}`, { method: 'PATCH', headers: H, body: JSON.stringify(evento) });
       if (r.ok) return json({ gid: b.gid });
+      if (r.status !== 404) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(j?.error?.message || 'Falha ao atualizar o evento');
+      }
     }
     const r = await fetch(api, { method: 'POST', headers: H, body: JSON.stringify(evento) });
-    const j = await r.json();
+    const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j?.error?.message || 'Falha ao criar o evento');
-    await admin.from('docs').update({ data: { ...b, gid: j.id } }).eq('id', doc!.id);
+    const { error } = await admin.from('docs').update({ data: { ...b, gid: j.id } }).eq('id', doc!.id);
+    if (error) throw error;
     return json({ gid: j.id });
   } catch (e) {
     console.error(e);
