@@ -17,7 +17,8 @@ select cron.schedule(
       'Content-Type', 'application/json',
       'x-cron', 'SEU_CRON_TOKEN'
     ),
-    body := '{}'::jsonb
+    body := '{}'::jsonb,
+    timeout_milliseconds := 120000
   );
   $$
 );
