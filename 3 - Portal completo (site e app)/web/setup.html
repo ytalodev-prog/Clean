@@ -29,14 +29,17 @@ p{margin:0}
   <div id="out"></div>
 </main>
 <script src="config.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script>
 {
 const C=self.CLEAN_CONFIG;const out=document.getElementById('out');
-const sb=supabase.createClient(C.SUPABASE_URL,C.SUPABASE_ANON_KEY,{auth:{persistSession:false}});
+const api=String(C.API_URL||'').replace(/\/+$/,'');
 document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();out.textContent='Criando…';
-  const {data,error}=await sb.functions.invoke('acesso',{body:{acao:'setup',token:document.getElementById('t').value.trim()}});
-  if(error){let m='Não foi possível configurar.';try{m=(await error.context.json()).erro||m}catch(x){}out.innerHTML='';const p=document.createElement('p');p.className='err';p.textContent=m;out.append(p);return}
+  let data;
+  try {
+    const response=await fetch(`${api}/api/acesso`,{method:'POST',headers:{'Content-Type':'application/json','apikey':C.SUPABASE_ANON_KEY},body:JSON.stringify({acao:'setup',token:document.getElementById('t').value.trim()})});
+    data=await response.json();
+    if(!response.ok)throw new Error(data.erro||'Não foi possível configurar.');
+  } catch(error) { out.innerHTML='';const p=document.createElement('p');p.className='err';p.textContent=error.message||'Não foi possível configurar.';out.append(p);return; }
   out.innerHTML='<p><b>Pronto!</b> Guarde estas chaves agora, elas não aparecem de novo:</p>';
   data.chaves.forEach(k=>{const d=document.createElement('div');d.className='k';const n=document.createElement('span');n.textContent=k.nome;const c=document.createElement('code');c.textContent=k.chave;d.append(n,c);out.append(d)});
   const a=document.createElement('p');a.innerHTML='Agora entre no portal com uma dessas chaves: <a href="./">abrir o portal</a>.';out.append(a);

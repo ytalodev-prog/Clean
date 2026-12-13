@@ -2,6 +2,7 @@
 importScripts('config.js');
 const C = self.CLEAN_CONFIG || {};
 const CACHE = 'clean-v1';
+const API_URL = String(C.API_URL || '').replace(/\/+$/, '') || self.location.origin;
 const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo.png', 'icons/logo-branco.png', 'icons/logo.jpg', 'icons/badge.png'];
 
 self.addEventListener('install', (e) => {
@@ -30,10 +31,8 @@ self.addEventListener('push', (e) => {
       if (e.data) { const j = e.data.json(); titulo = j.titulo || titulo; corpo = j.corpo || corpo; url = j.url || url; }
       else {
         const sub = await self.registration.pushManager.getSubscription();
-        if (sub && C.SUPABASE_URL) {
-          const r = await fetch(`${C.SUPABASE_URL}/functions/v1/lembretes?ultimo=${encodeURIComponent(sub.endpoint)}`, {
-            headers: { Authorization: 'Bearer ' + C.SUPABASE_ANON_KEY, apikey: C.SUPABASE_ANON_KEY },
-          });
+        if (sub) {
+          const r = await fetch(`${API_URL}/api/lembretes?ultimo=${encodeURIComponent(sub.endpoint)}`);
           if (r.ok) { const j = await r.json(); titulo = j.titulo || titulo; corpo = j.corpo || corpo; }
         }
       }

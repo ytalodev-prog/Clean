@@ -1,8 +1,7 @@
 -- PORTAL CLEAN · envio diário dos lembretes (todo dia às 9h de Brasília)
--- Antes de rodar, troque os 3 valores marcados abaixo:
---   SEU-PROJETO   → o começo da sua Project URL (ex.: abcdxyz)
---   SEU_SETUP_TOKEN → o mesmo código que você cadastrou no segredo SETUP_TOKEN
---   SUA_CHAVE_ANON → a chave "anon public" do projeto
+-- Antes de rodar, troque os 2 valores marcados abaixo:
+--   SUA-URL-RENDER → URL pública do serviço Node.js no Render
+--   SEU_CRON_TOKEN → o mesmo CRON_TOKEN configurado no Render
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 
@@ -13,11 +12,10 @@ select cron.schedule(
   '0 12 * * *',
   $$
   select net.http_post(
-    url := 'https://SEU-PROJETO.supabase.co/functions/v1/lembretes',
+    url := 'https://SUA-URL-RENDER/api/lembretes',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
-      'x-cron', 'SEU_SETUP_TOKEN',
-      'Authorization', 'Bearer SUA_CHAVE_ANON'
+      'x-cron', 'SEU_CRON_TOKEN'
     ),
     body := '{}'::jsonb
   );

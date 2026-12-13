@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: portal-clean
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SETUP_TOKEN
+        sync: false
+      - key: CRON_TOKEN
+        sync: false

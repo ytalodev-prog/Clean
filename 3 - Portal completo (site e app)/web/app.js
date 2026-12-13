@@ -235,8 +235,22 @@ const meus = (arr) => arr.filter((x) => x.cid === cli().id);
 const onbOf = (cid) => { const o = [...(S.onb[cid] || [0, 0, 0, 0, 0])]; if (S.contratos[cid]) o[0] = 1; if (S.brief[cid]?.em) o[1] = 1; return o; };
 const labOf = (cid) => ({ ...LAB_PADRAO, ...(S.lab[cid] || {}) });
 const linhas = (t) => String(t || '').split('\n').map((x) => x.trim()).filter(Boolean);
-async function erroFn(error) { try { const j = await error.context.json(); return j.erro || error.message; } catch (e) { return error?.message || 'Erro'; } }
-const fn = async (nome, body) => { const { data, error } = await sb.functions.invoke(nome, { body }); if (error) throw new Error(await erroFn(error)); return data; };
+const API_URL = String(CFG.API_URL || '').replace(/\/+$/, '');
+const fn = async (nome, body) => {
+  const { data: { session } } = await sb.auth.getSession();
+  const headers = { 'Content-Type': 'application/json' };
+  if (CFG.SUPABASE_ANON_KEY) headers.apikey = CFG.SUPABASE_ANON_KEY;
+  if (session?.access_token) headers.Authorization = `Bearer ${session.access_token}`;
+  const response = await fetch(`${API_URL}/api/${encodeURIComponent(nome)}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  let result = {};
+  try { result = await response.json(); } catch { /* resposta sem JSON */ }
+  if (!response.ok) throw new Error(result.erro || `Falha na API (${response.status}).`);
+  return result;
+};
 
 // IA (função "ia" no servidor)
 async function aiJSON(prompt) {
