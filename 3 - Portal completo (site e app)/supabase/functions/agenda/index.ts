@@ -56,7 +56,7 @@ function horario(data: string, hora: string, minutos: number) {
   return { start: { dateTime: fmt(ini), timeZone: TZ }, end: { dateTime: fmt(fim), timeZone: TZ } };
 }
 
- Deno.serve(async (req: Request) => {
+  Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   try {
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
