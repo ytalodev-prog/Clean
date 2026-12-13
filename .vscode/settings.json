@@ -1,0 +1,6 @@
+{
+  "deno.enable": true,
+  "deno.enablePaths": [
+    "3 - Portal completo (site e app)/supabase/functions"
+  ]
+}

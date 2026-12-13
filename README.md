@@ -17,6 +17,13 @@ Para habilitar login, configure `SUPABASE_URL` e `SUPABASE_ANON_KEY` em
 e as funções de servidor descritos em
 [`3 - Portal completo (site e app)/LEIA-ME.md`](./3%20-%20Portal%20completo%20(site%20e%20app)/LEIA-ME.md).
 
+## Funções Supabase no VS Code
+
+As funções em `supabase/functions/` usam Deno. Instale o Deno CLI e a extensão
+recomendada `denoland.vscode-deno`; as configurações deste workspace ativam o
+servidor Deno somente nessa pasta para resolver os imports `npm:` e os tipos
+globais `Deno`.
+
 ## Gerar a área de um cliente
 
 O gerador Python foi substituído por JavaScript. Use:
