@@ -1,7 +1,5 @@
 // PORTAL CLEAN · função "agenda"
-// Lê os horários ocupados do Google Agenda e cria/move/cancela os eventos dos agendamentos.
-// Segredos: GOOGLE_SERVICE_ACCOUNT (o JSON inteiro da conta de serviço) e GOOGLE_CALENDAR_ID.
-// Sem esses segredos o portal funciona só com os horários manuais.
+// Sincroniza os agendamentos do portal com o Google Agenda.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const CORS = {
@@ -9,137 +7,334 @@ const CORS = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
-const json = (b: unknown, status = 200) =>
-  new Response(JSON.stringify(b), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 const TZ = 'America/Sao_Paulo';
 const OFFSET = '-03:00';
 const DURACAO: Record<string, number> = { 'Reunião': 45, 'Captação de Reels': 120 };
+const ACOES: ReadonlySet<string> = new Set(['ocupados', 'criar', 'mover', 'cancelar']);
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const GOOGLE_TIMEOUT_MS = 15_000;
 
-const b64u = (s: string | Uint8Array) => {
-  const bytes = typeof s === 'string' ? new TextEncoder().encode(s) : s;
-  let bin = '';
-  bytes.forEach((b) => (bin += String.fromCharCode(b)));
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-};
+type JsonObject = Record<string, unknown>;
+type Booking = JsonObject & { tipo: string; data: string; hora: string; gid?: string };
 
-async function tokenGoogle(conta: { client_email: string; private_key: string }) {
-  const pem = conta.private_key.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
-  const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
-  const chave = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
-  const agora = Math.floor(Date.now() / 1000);
-  const cab = b64u(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
-  const corpo = b64u(JSON.stringify({
-    iss: conta.client_email,
+const json = (body: JsonObject, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8' },
+  });
+
+function isObject(value: unknown): value is JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const timestamp = Date.parse(`${value}T00:00:00.000Z`);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
+}
+
+function isTime(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+function isBooking(value: unknown): value is Booking {
+  return isObject(value)
+    && typeof value.tipo === 'string'
+    && value.tipo.trim().length > 0
+    && isDate(value.data)
+    && isTime(value.hora)
+    && (value.gid === undefined || typeof value.gid === 'string');
+}
+
+async function readJson(response: Response): Promise<JsonObject> {
+  try {
+    const body: unknown = await response.json();
+    return isObject(body) ? body : {};
+  } catch {
+    return {};
+  }
+}
+
+function apiError(body: JsonObject, fallback: string): string {
+  if (typeof body.error_description === 'string') return body.error_description;
+  if (typeof body.error === 'string') return body.error;
+  if (isObject(body.error) && typeof body.error.message === 'string') return body.error.message;
+  return fallback;
+}
+
+function text(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value.trim() : fallback;
+}
+
+function b64u(value: string | Uint8Array): string {
+  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value;
+  let binary = '';
+  bytes.forEach((byte) => (binary += String.fromCharCode(byte)));
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function tokenGoogle(account: { client_email: string; private_key: string }): Promise<string> {
+  const pem = account.private_key.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+  const der = Uint8Array.from(atob(pem), (character) => character.charCodeAt(0));
+  const key = await crypto.subtle.importKey(
+    'pkcs8',
+    der,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64u(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claims = b64u(JSON.stringify({
+    iss: account.client_email,
     scope: 'https://www.googleapis.com/auth/calendar',
     aud: 'https://oauth2.googleapis.com/token',
-    iat: agora,
-    exp: agora + 3600,
+    iat: now,
+    exp: now + 3600,
   }));
-  const assin = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', chave, new TextEncoder().encode(`${cab}.${corpo}`)));
-  const r = await fetch('https://oauth2.googleapis.com/token', {
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    key,
+    new TextEncoder().encode(`${header}.${claims}`),
+  ));
+  const response = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${cab}.${corpo}.${b64u(assin)}` }),
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: `${header}.${claims}.${b64u(signature)}`,
+    }),
+    signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS),
   });
-  const j = await r.json();
-  if (!r.ok) throw new Error('Google recusou o acesso: ' + (j.error_description || j.error));
-  return j.access_token as string;
+  const body = await readJson(response);
+  if (!response.ok) throw new Error(`Google recusou o acesso: ${apiError(body, 'falha na autenticação')}`);
+  if (typeof body.access_token !== 'string' || !body.access_token) {
+    throw new Error('Google não retornou um token de acesso válido.');
+  }
+  return body.access_token;
 }
 
-function horario(data: string, hora: string, minutos: number) {
-  const ini = new Date(`${data}T${hora}:00${OFFSET}`);
-  const fim = new Date(ini.getTime() + minutos * 60000);
-  const fmt = (d: Date) => {
-    const l = new Date(d.getTime() - 3 * 3600000);
-    return l.toISOString().slice(0, 19);
+function horario(date: string, time: string, minutes: number) {
+  const start = new Date(`${date}T${time}:00${OFFSET}`);
+  if (Number.isNaN(start.getTime())) throw new Error('Data ou horário do agendamento inválido.');
+  const end = new Date(start.getTime() + minutes * 60_000);
+  return {
+    start: { dateTime: start.toISOString(), timeZone: TZ },
+    end: { dateTime: end.toISOString(), timeZone: TZ },
   };
-  return { start: { dateTime: fmt(ini), timeZone: TZ }, end: { dateTime: fmt(fim), timeZone: TZ } };
 }
 
-  Deno.serve(async (req: Request) => {
+function fetchGoogle(url: string, init: RequestInit): Promise<Response> {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS) });
+}
+
+Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method !== 'POST') return json({ erro: 'Método não permitido.' }, 405);
+
   try {
-    const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!supabaseUrl || !serviceKey) {
+      console.error('SUPABASE_URL ou SUPABASE_SERVICE_ROLE_KEY não configurado.');
+      return json({ erro: 'Configuração do Supabase incompleta.' }, 500);
+    }
+
+    const admin = createClient(supabaseUrl, serviceKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
-    const { data: u } = await admin.auth.getUser(jwt);
-    if (!u?.user) return json({ erro: 'Faça login novamente.' }, 401);
-    const { data: eu } = await admin.from('perfis').select('papel,client_id,nome').eq('user_id', u.user.id).maybeSingle();
-    if (!eu) return json({ erro: 'Acesso não encontrado.' }, 403);
+    const jwt = req.headers.get('Authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
+    if (!jwt) return json({ erro: 'Faça login novamente.' }, 401);
 
-    const body = await req.json().catch(() => ({}));
-    const acoes = new Set(['ocupados', 'criar', 'mover', 'cancelar']);
-    if (!acoes.has(body.acao)) return json({ erro: 'Ação inválida.' }, 400);
+    const { data: userData, error: userError } = await admin.auth.getUser(jwt);
+    if (userError || !userData.user) return json({ erro: 'Faça login novamente.' }, 401);
 
-    let doc: { id: string; client_id: string | null; data: Record<string, unknown> } | null = null;
-    if (body.acao !== 'ocupados') {
-      const id = String(body.id || '');
-      if (!id) return json({ erro: 'Agendamento não encontrado.' }, 404);
-      const resultado = await admin.from('docs').select('id,client_id,data').eq('id', id).eq('kind', 'booking').maybeSingle();
-      if (resultado.error) throw resultado.error;
-      doc = resultado.data;
-      if (!doc) return json({ erro: 'Agendamento não encontrado.' }, 404);
-      if (eu.papel === 'cliente' && doc.client_id !== eu.client_id) return json({ erro: 'Sem permissão.' }, 403);
+    const { data: profile, error: profileError } = await admin
+      .from('perfis')
+      .select('papel,client_id')
+      .eq('user_id', userData.user.id)
+      .maybeSingle();
+    if (profileError) throw profileError;
+    if (!isObject(profile) || (profile.papel !== 'equipe' && profile.papel !== 'cliente')) {
+      return json({ erro: 'Acesso não encontrado.' }, 403);
     }
 
-    const bruto = Deno.env.get('GOOGLE_SERVICE_ACCOUNT');
-    const cal = Deno.env.get('GOOGLE_CALENDAR_ID');
-    if (!bruto || !cal) return json({ configurado: false, ocupados: [] });
-    const token = await tokenGoogle(JSON.parse(bruto));
-    const api = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal)}/events`;
-    const H = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const clientId = typeof profile.client_id === 'string' ? profile.client_id : null;
+    if (profile.papel === 'cliente' && !clientId) return json({ erro: 'Acesso não encontrado.' }, 403);
 
-    if (body.acao === 'ocupados') {
-      const de = String(body.de), ate = String(body.ate);
-      const r = await fetch('https://www.googleapis.com/calendar/v3/freeBusy', {
+    let parsedBody: unknown;
+    try {
+      parsedBody = await req.json();
+    } catch {
+      return json({ erro: 'Corpo JSON inválido.' }, 400);
+    }
+    if (!isObject(parsedBody)) return json({ erro: 'Corpo da requisição inválido.' }, 400);
+    const body = parsedBody;
+    if (typeof body.acao !== 'string' || !ACOES.has(body.acao)) {
+      return json({ erro: 'Ação inválida.' }, 400);
+    }
+    const action = body.acao;
+
+    let bookingDoc: { id: string; client_id: string; data: unknown } | null = null;
+    if (action !== 'ocupados') {
+      if (typeof body.id !== 'string' || !UUID.test(body.id)) {
+        return json({ erro: 'Agendamento não encontrado.' }, 404);
+      }
+      const { data, error } = await admin
+        .from('docs')
+        .select('id,client_id,data')
+        .eq('id', body.id)
+        .eq('kind', 'booking')
+        .maybeSingle();
+      if (error) throw error;
+      if (!isObject(data) || typeof data.id !== 'string') {
+        return json({ erro: 'Agendamento não encontrado.' }, 404);
+      }
+      if (profile.papel === 'cliente' && data.client_id !== clientId) {
+        return json({ erro: 'Sem permissão.' }, 403);
+      }
+      if (typeof data.client_id !== 'string') {
+        return json({ erro: 'O agendamento não está vinculado a um cliente.' }, 409);
+      }
+      bookingDoc = { id: data.id, client_id: data.client_id, data: data.data };
+    }
+
+    if (action === 'ocupados' && (!isDate(body.de) || !isDate(body.ate) || body.de > body.ate)) {
+      return json({ erro: 'Informe um intervalo de datas válido.' }, 400);
+    }
+
+    const serviceAccountJson = Deno.env.get('GOOGLE_SERVICE_ACCOUNT');
+    const calendarId = Deno.env.get('GOOGLE_CALENDAR_ID')?.trim();
+    if (!serviceAccountJson && !calendarId) return json({ configurado: false, ocupados: [] });
+    if (!serviceAccountJson || !calendarId) {
+      return json({ erro: 'Configure GOOGLE_SERVICE_ACCOUNT e GOOGLE_CALENDAR_ID.' }, 503);
+    }
+
+    let account: unknown;
+    try {
+      account = JSON.parse(serviceAccountJson);
+    } catch {
+      return json({ erro: 'GOOGLE_SERVICE_ACCOUNT não contém JSON válido.' }, 500);
+    }
+    if (!isObject(account) || typeof account.client_email !== 'string' || typeof account.private_key !== 'string') {
+      return json({ erro: 'GOOGLE_SERVICE_ACCOUNT não contém as credenciais necessárias.' }, 500);
+    }
+
+    const token = await tokenGoogle({ client_email: account.client_email, private_key: account.private_key });
+    const api = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`;
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+    if (action === 'ocupados') {
+      const response = await fetchGoogle('https://www.googleapis.com/calendar/v3/freeBusy', {
         method: 'POST',
-        headers: H,
-        body: JSON.stringify({ timeMin: `${de}T00:00:00${OFFSET}`, timeMax: `${ate}T23:59:59${OFFSET}`, timeZone: TZ, items: [{ id: cal }] }),
+        headers,
+        body: JSON.stringify({
+          timeMin: `${body.de}T00:00:00${OFFSET}`,
+          timeMax: `${body.ate}T23:59:59${OFFSET}`,
+          timeZone: TZ,
+          items: [{ id: calendarId }],
+        }),
       });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j?.error?.message || 'Falha ao ler a agenda');
-      return json({ configurado: true, ocupados: j.calendars?.[cal]?.busy || [] });
+      const result = await readJson(response);
+      if (!response.ok) throw new Error(apiError(result, 'Falha ao consultar os horários.'));
+      const calendars = result.calendars;
+      const calendar = isObject(calendars) ? calendars[calendarId] : null;
+      if (!isObject(calendar) || !Array.isArray(calendar.busy)) {
+        throw new Error('Google não retornou os horários ocupados da agenda.');
+      }
+      if (Array.isArray(calendar.errors) && calendar.errors.length > 0) {
+        throw new Error('Google não conseguiu consultar esta agenda.');
+      }
+      return json({ configurado: true, ocupados: calendar.busy });
     }
 
-    if (body.acao === 'cancelar') {
-      const b = doc!.data as { gid?: string };
-      if (b.gid) {
-        const r = await fetch(`${api}/${encodeURIComponent(b.gid)}`, { method: 'DELETE', headers: H });
-        if (!r.ok && r.status !== 404) {
-          const j = await r.json().catch(() => ({}));
-          throw new Error(j?.error?.message || 'Falha ao cancelar o evento');
+    const doc = bookingDoc!;
+    if (!isBooking(doc.data)) return json({ erro: 'Data, horário ou tipo do agendamento inválido.' }, 400);
+    const booking = doc.data;
+
+    if (action === 'cancelar') {
+      if (booking.gid) {
+        const response = await fetchGoogle(`${api}/${encodeURIComponent(booking.gid)}`, {
+          method: 'DELETE',
+          headers,
+        });
+        if (!response.ok && response.status !== 404) {
+          const result = await readJson(response);
+          throw new Error(apiError(result, 'Falha ao cancelar o evento no Google Agenda.'));
         }
       }
       return json({ ok: true });
     }
 
-    const b = doc!.data as { tipo: string; data: string; hora: string; gid?: string };
-    const { data: cli } = await admin.from('docs').select('data').eq('id', doc!.client_id).maybeSingle();
-    const { data: ct } = await admin.from('docs').select('data').eq('chave', `contato:${doc!.client_id}`).maybeSingle();
-    const nomeCli = cli?.data?.nome || 'Cliente';
-    const evento = {
-      summary: `${b.tipo} · ${nomeCli}`,
-      description: `Agendado pelo Portal Clean.\nContato: ${ct?.data?.tel || '-'} · ${ct?.data?.email || '-'}`,
-      location: ct?.data?.local || '',
-      ...horario(b.data, b.hora, DURACAO[b.tipo] || 60),
+    const [clientResult, contactResult] = await Promise.all([
+      admin.from('docs').select('data').eq('id', doc.client_id).eq('kind', 'client').maybeSingle(),
+      admin.from('docs').select('data').eq('chave', `contato:${doc.client_id}`).eq('kind', 'contato').maybeSingle(),
+    ]);
+    if (clientResult.error) throw clientResult.error;
+    if (contactResult.error) throw contactResult.error;
+    if (!clientResult.data) return json({ erro: 'Cliente do agendamento não encontrado.' }, 404);
+
+    const clientData = isObject(clientResult.data.data) ? clientResult.data.data : {};
+    const contactData = isObject(contactResult.data?.data) ? contactResult.data.data : {};
+    const clientName = text(clientData.nome, 'Cliente') || 'Cliente';
+    const phone = text(contactData.tel, '-');
+    const email = text(contactData.email, '-');
+    const event = {
+      summary: `${booking.tipo} · ${clientName}`,
+      description: `Agendado pelo Portal Clean.\nContato: ${phone} · ${email}`,
+      location: text(contactData.local),
+      ...horario(booking.data, booking.hora, DURACAO[booking.tipo] || 60),
     };
-    if (body.acao === 'mover' && b.gid) {
-      const r = await fetch(`${api}/${encodeURIComponent(b.gid)}`, { method: 'PATCH', headers: H, body: JSON.stringify(evento) });
-      if (r.ok) return json({ gid: b.gid });
-      if (r.status !== 404) {
-        const j = await r.json().catch(() => ({}));
-        throw new Error(j?.error?.message || 'Falha ao atualizar o evento');
+
+    if (booking.gid) {
+      const response = await fetchGoogle(`${api}/${encodeURIComponent(booking.gid)}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(event),
+      });
+      if (response.ok) return json({ gid: booking.gid });
+      if (response.status !== 404) {
+        const result = await readJson(response);
+        throw new Error(apiError(result, 'Falha ao atualizar o evento no Google Agenda.'));
       }
     }
-    const r = await fetch(api, { method: 'POST', headers: H, body: JSON.stringify(evento) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j?.error?.message || 'Falha ao criar o evento');
-    const { error } = await admin.from('docs').update({ data: { ...b, gid: j.id } }).eq('id', doc!.id);
-    if (error) throw error;
-    return json({ gid: j.id });
-  } catch (e) {
-    console.error(e);
-    return json({ erro: 'Erro na agenda: ' + ((e as Error)?.message || e) }, 500);
+
+    const response = await fetchGoogle(api, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(event),
+    });
+    const result = await readJson(response);
+    if (!response.ok) throw new Error(apiError(result, 'Falha ao criar o evento no Google Agenda.'));
+    if (typeof result.id !== 'string' || !result.id) {
+      throw new Error('Google não retornou o identificador do evento criado.');
+    }
+
+    const { error: saveError } = await admin
+      .from('docs')
+      .update({ data: { ...booking, gid: result.id } })
+      .eq('id', doc.id);
+    if (saveError) {
+      let cleanupError = '';
+      try {
+        const cleanup = await fetchGoogle(`${api}/${encodeURIComponent(result.id)}`, {
+          method: 'DELETE',
+          headers,
+        });
+        if (!cleanup.ok && cleanup.status !== 404) {
+          const cleanupBody = await readJson(cleanup);
+          cleanupError = apiError(cleanupBody, 'não foi possível remover o evento criado');
+        }
+      } catch (error) {
+        cleanupError = error instanceof Error ? error.message : String(error);
+      }
+      const detail = cleanupError ? ` A limpeza do evento também falhou: ${cleanupError}` : '';
+      throw new Error(`O evento foi criado, mas não foi possível salvar o vínculo no portal: ${saveError.message}.${detail}`);
+    }
+    return json({ gid: result.id });
+  } catch (error) {
+    console.error('Erro na função agenda:', error);
+    const message = error instanceof Error ? error.message : String(error);
+    return json({ erro: `Erro na agenda: ${message}` }, 500);
   }
 });

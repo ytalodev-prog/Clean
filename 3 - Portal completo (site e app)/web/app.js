@@ -890,7 +890,7 @@ const A = {
     S.bookings.push(b); adotar(b.id);
     if (b.tipo === 'Reunião' && S.role === 'admin') { const o = S.onb[cid] || [0, 0, 0, 0, 0]; o[3] = 1; S.onb[cid] = o; }
     log(`Agendou ${b.tipo.toLowerCase()} para ${S.clients.find((c) => c.id === cid)?.nome} em ${dm(b.data)} às ${b.hora}`); modal(''); save(); render();
-    try { const r = await fn('agenda', { acao: 'criar', id: b.id }); if (r.gid) { b.gid = r.gid; adotar(b.id); } toast(r.gid ? 'Agendado e adicionado ao Google Agenda.' : 'Agendado.'); } catch (e) { toast('Agendado. (Google Agenda: ' + e.message + ')'); }
+    try { await flush(); const r = await fn('agenda', { acao: 'criar', id: b.id }); if (r.gid) { b.gid = r.gid; adotar(b.id); } toast(r.gid ? 'Agendado e adicionado ao Google Agenda.' : 'Agendado.'); } catch (e) { toast('Agendado. (Google Agenda: ' + e.message + ')'); }
   },
   block: (t) => { S.blocks.push({ id: uid(), data: t.dataset.d, hora: t.dataset.h, orig: 'Bloqueio manual · ' + S.user }); log(`Bloqueou ${dm(t.dataset.d)} às ${t.dataset.h} na agenda`); modal(''); save(); render(); },
   unblock: (t) => { const b = S.blocks.find((x) => x.id === t.dataset.id); S.blocks = S.blocks.filter((x) => x.id !== b.id); log(`Liberou ${dm(b.data)} às ${b.hora} na agenda`); save(); render(); toast('Horário liberado'); },
