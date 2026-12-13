@@ -77,17 +77,45 @@ drop trigger if exists docs_carimbo on public.docs;
 create trigger docs_carimbo before insert or update on public.docs
 for each row execute function public.docs_carimbo();
 
--- Impede dois agendamentos no mesmo horário ----------------------------
+-- Impede agendamentos em horários sobrepostos --------------------------
 create or replace function public.agenda_sem_conflito() returns trigger
 language plpgsql security definer set search_path = public as $$
+declare
+  novo_inicio timestamp;
+  nova_duracao interval;
 begin
-  if new.kind = 'booking' and exists (
+  if new.kind <> 'booking' then return new; end if;
+  if coalesce(new.data->>'data', '') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+     or coalesce(new.data->>'hora', '') !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then
+    raise exception 'Data ou horário do agendamento inválido.';
+  end if;
+
+  novo_inicio := (new.data->>'data')::date + (new.data->>'hora')::time;
+  nova_duracao := case new.data->>'tipo'
+    when 'Reunião' then interval '45 minutes'
+    when 'Captação de Reels' then interval '120 minutes'
+    else interval '60 minutes'
+  end;
+  if novo_inicio < date_trunc('minute', now() at time zone 'America/Sao_Paulo') then
+    raise exception 'Não é possível agendar em um horário passado.';
+  end if;
+
+  perform pg_advisory_xact_lock(hashtext('portal_clean_booking'), 0);
+  if exists (
     select 1 from public.docs d
     where d.kind = 'booking' and d.id <> new.id
-      and d.data->>'data' = new.data->>'data'
-      and d.data->>'hora' = new.data->>'hora'
+      and tsrange(
+        (d.data->>'data')::date + (d.data->>'hora')::time,
+        (d.data->>'data')::date + (d.data->>'hora')::time +
+          case d.data->>'tipo'
+            when 'Reunião' then interval '45 minutes'
+            when 'Captação de Reels' then interval '120 minutes'
+            else interval '60 minutes'
+          end,
+        '[)'
+      ) && tsrange(novo_inicio, novo_inicio + nova_duracao, '[)')
   ) then
-    raise exception 'Este horário acabou de ser reservado. Escolha outro.';
+    raise exception 'Este horário conflita com outro agendamento. Escolha outro.';
   end if;
   return new;
 end $$;

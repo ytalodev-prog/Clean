@@ -5,7 +5,8 @@ instalação como aplicativo pelo navegador.
 
 ## Executar localmente
 
-Na raiz do repositório, execute `npm start` e abra `http://localhost:3000`.
+Na raiz do projeto, execute `npm start` e abra `http://localhost:3000`.
+O servidor local usa apenas o Node.js e publica os arquivos de `web/`.
 Configure `web/config.js` com a URL e a chave pública anon do Supabase para
 habilitar o login. Sem essa configuração, o servidor ainda inicia, mas o login
 e os dados do portal não ficam disponíveis.

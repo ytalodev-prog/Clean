@@ -262,6 +262,19 @@ Deno.serve(async (req: Request) => {
       bookingDoc = { id: data.id, client_id: data.client_id, data: data.data };
     }
 
+    const doc = bookingDoc;
+    let booking: Booking | null = null;
+    if (action !== "ocupados") {
+      if (!doc) return json({ erro: "Agendamento não encontrado." }, 404);
+      if (!isBooking(doc.data)) {
+        return json(
+          { erro: "Data, horário ou tipo do agendamento inválido." },
+          400,
+        );
+      }
+      booking = doc.data;
+    }
+
     if (
       action === "ocupados" &&
       (!isDate(body.de) || !isDate(body.ate) || body.de > body.ate)
@@ -272,7 +285,15 @@ Deno.serve(async (req: Request) => {
     const serviceAccountJson = Deno.env.get("GOOGLE_SERVICE_ACCOUNT");
     const calendarId = Deno.env.get("GOOGLE_CALENDAR_ID")?.trim();
     if (!serviceAccountJson && !calendarId) {
-      return json({ configurado: false, ocupados: [] });
+      if (action === "ocupados") {
+        return json({ configurado: false, ocupados: [] });
+      }
+      if (booking?.gid) {
+        return json({
+          erro: "O evento está vinculado ao Google Agenda, mas a integração não está configurada.",
+        }, 503);
+      }
+      return json({ configurado: false });
     }
     if (!serviceAccountJson || !calendarId) {
       return json({
@@ -311,6 +332,8 @@ Deno.serve(async (req: Request) => {
     };
 
     if (action === "ocupados") {
+      const nextDay = new Date(`${body.ate}T00:00:00.000Z`);
+      nextDay.setUTCDate(nextDay.getUTCDate() + 1);
       const response = await fetchGoogle(
         "https://www.googleapis.com/calendar/v3/freeBusy",
         {
@@ -318,7 +341,7 @@ Deno.serve(async (req: Request) => {
           headers,
           body: JSON.stringify({
             timeMin: `${body.de}T00:00:00${OFFSET}`,
-            timeMax: `${body.ate}T23:59:59${OFFSET}`,
+            timeMax: `${nextDay.toISOString().slice(0, 10)}T00:00:00${OFFSET}`,
             timeZone: TZ,
             items: [{ id: calendarId }],
           }),
@@ -339,15 +362,9 @@ Deno.serve(async (req: Request) => {
       return json({ configurado: true, ocupados: calendar.busy });
     }
 
-    const doc = bookingDoc;
-    if (!doc) return json({ erro: "Agendamento não encontrado." }, 404);
-    if (!isBooking(doc.data)) {
-      return json(
-        { erro: "Data, horário ou tipo do agendamento inválido." },
-        400,
-      );
+    if (!doc || !booking) {
+      return json({ erro: "Agendamento não encontrado." }, 404);
     }
-    const booking = doc.data;
 
     if (action === "cancelar") {
       if (booking.gid) {

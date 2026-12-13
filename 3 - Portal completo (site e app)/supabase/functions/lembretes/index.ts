@@ -43,22 +43,29 @@ async function enviarPush(endpoint: string, priv: JsonWebKey, pub: string, conta
   return fetch(endpoint, {
     method: 'POST',
     headers: { TTL: '86400', Urgency: 'normal', Authorization: `vapid t=${h}.${p}.${b64u(sig)}, k=${pub}`, 'Content-Length': '0' },
+    signal: AbortSignal.timeout(15_000),
   });
 }
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
-  const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
   try {
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!supabaseUrl || !serviceKey) return json({ erro: 'Configuração do Supabase incompleta.' }, 500);
+    const admin = createClient(supabaseUrl, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
     const url = new URL(req.url);
     // O app pergunta o texto da notificação que acabou de chegar
     const ultimo = url.searchParams.get('ultimo');
     if (ultimo) {
-      const { data } = await admin.from('docs').select('data').eq('kind', 'push').eq('data->>endpoint', ultimo).maybeSingle();
+      if (req.method !== 'GET') return json({ erro: 'Método não permitido.' }, 405);
+      const { data, error } = await admin.from('docs').select('data').eq('kind', 'push').eq('data->>endpoint', ultimo).maybeSingle();
+      if (error) throw error;
       return json(data?.data?.ultimo || { titulo: 'Portal Clean', corpo: 'Você tem novidades no portal.' });
     }
+    if (req.method !== 'POST') return json({ erro: 'Método não permitido.' }, 405);
 
     const segredo = Deno.env.get('CRON_TOKEN') || Deno.env.get('SETUP_TOKEN');
     if (!segredo || req.headers.get('x-cron') !== segredo) return json({ erro: 'Sem permissão.' }, 403);
@@ -68,19 +75,29 @@ Deno.serve(async (req: Request) => {
     const dHoje = new Date(hoje + 'T12:00:00Z');
     const mesAnt = (() => { const d = new Date(dHoje); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7); })();
 
-    const { data: todos, error } = await admin.from('docs').select('id,kind,client_id,chave,data,created_at')
-      .in('kind', ['client', 'pay', 'appr', 'news', 'lido', 'push', 'contato', 'fb']).order('created_at');
-    if (error) throw error;
-    const docs = (todos || []) as Doc[];
+    const docs: Doc[] = [];
+    for (let offset = 0; ; offset += 1000) {
+      const { data: pagina, error } = await admin.from('docs')
+        .select('id,kind,client_id,chave,data,created_at')
+        .in('kind', ['client', 'pay', 'appr', 'news', 'lido', 'push', 'contato', 'fb'])
+        .order('created_at')
+        .range(offset, offset + 999);
+      if (error) throw error;
+      const registros = (pagina || []) as Doc[];
+      docs.push(...registros);
+      if (registros.length < 1000) break;
+    }
     const de = (k: string) => docs.filter((d) => d.kind === k);
     const clientes = de('client').filter((c) => c.data?.ativo !== false);
     const news = de('news').sort((a, b) => (a.data.sem < b.data.sem ? 1 : -1))[0];
 
     // chaves das notificações
-    const { data: seg } = await admin.from('segredos').select('nome,valor').in('nome', ['vapid_privada', 'vapid_publica']);
+    const { data: seg, error: secretError } = await admin.from('segredos').select('nome,valor').in('nome', ['vapid_privada', 'vapid_publica']);
+    if (secretError) throw secretError;
     const priv = seg?.find((s) => s.nome === 'vapid_privada')?.valor;
     const pub = seg?.find((s) => s.nome === 'vapid_publica')?.valor;
-    const { data: cleanDoc } = await admin.from('docs').select('data').eq('chave', 'clean').maybeSingle();
+    const { data: cleanDoc, error: cleanError } = await admin.from('docs').select('data').eq('chave', 'clean').maybeSingle();
+    if (cleanError) throw cleanError;
     const resend = Deno.env.get('RESEND_API_KEY');
     const remetente = Deno.env.get('EMAIL_REMETENTE') || 'Portal Clean <onboarding@resend.dev>';
     const siteUrl = Deno.env.get('SITE_URL') || '';
@@ -97,7 +114,8 @@ Deno.serve(async (req: Request) => {
         const chave = `pay:${cid}:${mes}`;
         if (!docs.some((d) => d.chave === chave)) {
           const nova = { kind: 'pay', client_id: cid, chave, data: { cid, mes, venc: `${mes}-${p2(venc)}`, valor: Number(c.data.valor), pago: false, pagoEm: '', recibo: '', boleto: null } };
-          await admin.from('docs').upsert(nova, { onConflict: 'chave', ignoreDuplicates: true });
+          const { error: payError } = await admin.from('docs').upsert(nova, { onConflict: 'chave', ignoreDuplicates: true });
+          if (payError) throw payError;
           docs.push({ id: '', created_at: '', ...nova } as Doc);
         }
       }
@@ -117,7 +135,8 @@ Deno.serve(async (req: Request) => {
       const lido = de('lido').find((d) => d.client_id === cid);
       if (news && lido?.data?.ed !== news.id && lido?.data?.avisado !== news.id && (news.data.itens || []).length) {
         msgs.push('Saiu a nova edição do Fique por dentro.');
-        await admin.from('docs').upsert({ kind: 'lido', client_id: cid, chave: `lido:${cid}`, data: { ...(lido?.data || {}), avisado: news.id } }, { onConflict: 'chave' });
+        const { error: lidoError } = await admin.from('docs').upsert({ kind: 'lido', client_id: cid, chave: `lido:${cid}`, data: { ...(lido?.data || {}), avisado: news.id } }, { onConflict: 'chave' });
+        if (lidoError) throw lidoError;
       }
       // 5. feedback do mês anterior
       const dia = Number(hoje.slice(8, 10));
@@ -130,24 +149,34 @@ Deno.serve(async (req: Request) => {
 
       // notificação no celular
       for (const s of de('push').filter((d) => d.client_id === cid)) {
-        await admin.from('docs').update({ data: { ...s.data, ultimo } }).eq('id', s.id);
+        const { error: pushSaveError } = await admin.from('docs').update({ data: { ...s.data, ultimo } }).eq('id', s.id);
+        if (pushSaveError) throw pushSaveError;
         if (!priv || !pub) continue;
         try {
           const r = await enviarPush(s.data.endpoint, JSON.parse(priv), pub, cleanDoc?.data?.email || '');
-          if (r.status === 404 || r.status === 410) await admin.from('docs').delete().eq('id', s.id);
+          if (r.status === 404 || r.status === 410) {
+            const { error: deletePushError } = await admin.from('docs').delete().eq('id', s.id);
+            if (deletePushError) throw deletePushError;
+          } else if (!r.ok) {
+            console.error('Falha ao enviar push:', r.status);
+          }
         } catch (e) { console.error('push', e); }
       }
       // e-mail (opcional)
       const email = de('contato').find((d) => d.client_id === cid)?.data?.email;
       if (resend && email) {
-        await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${resend}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            from: remetente, to: [email], subject: 'Lembretes do Portal Clean',
-            text: `Olá, ${c.data.nome}!\n\n${msgs.map((m) => '• ' + m).join('\n')}\n\n${siteUrl ? 'Acesse: ' + siteUrl + '\n\n' : ''}Equipe Clean`,
-          }),
-        }).catch((e) => console.error('email', e));
+        try {
+          const response = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${resend}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              from: remetente, to: [email], subject: 'Lembretes do Portal Clean',
+              text: `Olá, ${c.data.nome}!\n\n${msgs.map((m) => '• ' + m).join('\n')}\n\n${siteUrl ? 'Acesse: ' + siteUrl + '\n\n' : ''}Equipe Clean`,
+            }),
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!response.ok) console.error('Falha ao enviar e-mail de lembrete:', response.status);
+        } catch (e) { console.error('email', e); }
       }
     }
     return json({ hoje, avisos: resumo });

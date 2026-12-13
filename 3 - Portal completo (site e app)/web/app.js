@@ -154,9 +154,9 @@ const fotografar = () => { SNAP = new Map(registros().map((d) => [d.key, { s: as
 const podeEscrever = (kind) => S.role === 'admin' || W_CLIENTE.has(kind);
 const podeApagar = (kind) => kind !== 'log' && (S.role === 'admin' || DEL_CLIENTE.has(kind));
 
-let syncTimer = null, syncando = false, pendente = false;
+let syncTimer = null, syncando = false, pendente = false, syncFalhou = false;
 function save() { syncUI(); clearTimeout(syncTimer); syncTimer = setTimeout(() => { syncTimer = null; sincronizar(); }, 350); }
-async function flush() { clearTimeout(syncTimer); syncTimer = null; await sincronizar(); while (syncando) await new Promise((r) => setTimeout(r, 60)); }
+async function flush() { clearTimeout(syncTimer); syncTimer = null; await sincronizar(); while (syncando) await new Promise((r) => setTimeout(r, 60)); return !syncFalhou; }
 async function sincronizar() {
   if (!S.role) return;
   if (syncando) { pendente = true; return; }
@@ -175,19 +175,20 @@ async function sincronizar() {
       if (d.chave) r = await sb.from('docs').upsert({ kind: d.kind, client_id: d.client_id, chave: d.chave, data: d.data }, { onConflict: 'chave' });
       else if (ant) r = await sb.from('docs').update({ data: d.data, client_id: d.client_id }).eq('id', d.id);
       else r = await sb.from('docs').insert({ id: d.id, kind: d.kind, client_id: d.client_id, data: d.data });
-      if (r.error) { falhou = r.error; SNAP.set(d.key, { s, id: d.id, kind: d.kind }); continue; }
+      if (r.error) { falhou = r.error; continue; }
       SNAP.set(d.key, { s, id: d.id, kind: d.kind });
     }
     for (const [k, v] of [...SNAP]) {
       if (chaves.has(k)) continue;
-      SNAP.delete(k);
-      if (!v.id || !podeApagar(v.kind)) continue;
+      if (!v.id || !podeApagar(v.kind)) { SNAP.delete(k); continue; }
       const r = await sb.from('docs').delete().eq('id', v.id);
       if (r.error) falhou = r.error;
+      else SNAP.delete(k);
     }
   } catch (e) { falhou = e; }
   syncando = false;
-  if (falhou) { console.error(falhou); toast('Não foi possível salvar: ' + (falhou.message || 'sem conexão') + '. Recarregando os dados.'); setTimeout(recarregar, 1200); }
+  syncFalhou = !!falhou;
+  if (falhou) { console.error(falhou); toast('Não foi possível salvar: ' + (falhou.message || 'sem conexão') + '. Suas alterações continuam na tela; tente novamente quando a conexão voltar.'); }
   if (pendente) { pendente = false; sincronizar(); }
 }
 // atualiza a "fotografia" de registros que o servidor já gravou (para não reenviar)
@@ -196,7 +197,7 @@ const adotar = (...keys) => { const m = new Map(registros().map((d) => [d.key, d
 async function recarregar() {
   if (!S.role) return;
   try {
-    await flush();
+    if (!(await flush())) return;
     const docs = await baixarTudo();
     S = montar(docs);
     fotografar();
@@ -624,6 +625,7 @@ V.central = () => {
 const OFFSET = '-03:00';
 const inicioSlot = (data, hora) => new Date(`${data}T${hora}:00${OFFSET}`);
 function ocupadoGoogle(data, hora, tipo) { const a = inicioSlot(data, hora), b = new Date(a.getTime() + (DURACAO[tipo] || 60) * 60000); return S.gbusy.some((g) => new Date(g.start) < b && new Date(g.end) > a); }
+function ocupadoPortal(data, hora, tipo) { const a = inicioSlot(data, hora), b = new Date(a.getTime() + (DURACAO[tipo] || 60) * 60000); return S.bookings.some((x) => { const inicio = inicioSlot(x.data, x.hora); return inicio < b && new Date(inicio.getTime() + (DURACAO[x.tipo] || 60) * 60000) > a; }); }
 async function carregarAgenda(forcar) {
   if (!forcar && Date.now() - S.agLoaded < 60000) return;
   S.agLoaded = Date.now();
@@ -650,6 +652,7 @@ V.agenda = () => {
     if (bk) { const mine = bk.cid === c.id; return adm() ? `<button class="slot mine" data-a="remanejar" data-id="${bk.id}" title="Remanejar">${h} · ${esc((S.clients.find((x) => x.id === bk.cid)?.nome || '').split(' ')[0])}</button>` : `<span class="slot ${mine ? 'mine' : 'busy'}">${h}${mine ? ' · seu' : ''}</span>`; }
     if (bl) return adm() ? `<button class="slot busy" data-a="unblock" data-id="${bl.id}" title="${esc(bl.orig)}">${h} · bloqueado</button>` : `<span class="slot busy" title="Ocupado">${h}</span>`;
     if (S.busy.some((b) => b.data === s.data && b.hora === h)) return `<span class="slot busy" title="Ocupado">${h}</span>`;
+    if (ocupadoPortal(s.data, h, t)) return `<span class="slot busy" title="Conflita com outro agendamento">${h} · ocupado</span>`;
     if (ocupadoGoogle(s.data, h, t)) return `<span class="slot busy" title="Ocupado no Google Agenda">${h}${adm() ? ' · agenda' : ''}</span>`;
     return `<button class="slot ${ex ? 'extra' : ''}" data-a="book" data-d="${s.data}" data-h="${h}">${h}</button>`;
   }).join('')}</div>`).join('')}</div>
@@ -839,7 +842,7 @@ const A = {
   push: () => ativarPush(),
   bell: () => { const p = $('#np'); if (!p.hidden) { p.hidden = true; return; } const n = notifs(); p.innerHTML = `<h3>Lembretes</h3>${n.length ? n.map((x) => `<button class="ni ${x.al ? 'alert' : ''}" data-a="ngo" data-t="${x.t}" data-c="${x.cid || ''}" data-fb="${x.fb ? 1 : ''}"><b>${esc(x.b)}</b><span class="mut">${esc(x.s)}</span></button>`).join('') : '<p class="hint" style="padding:0 10px">Nenhum lembrete agora.</p>'}`; p.hidden = false; },
   ngo: (t) => { if (t.dataset.c) UI.cid = t.dataset.c; if (t.dataset.fb) UI.sub.cen = 'fb'; else if (t.dataset.t === 'central') UI.sub.cen = 'pag'; A.tab(t); },
-  logout: async () => { await flush(); await sb.auth.signOut(); S = vazio(); SNAP = new Map(); render(); },
+  logout: async () => { if (!(await flush())) { toast('Não foi possível sair com segurança: há alterações que ainda não foram salvas.'); return; } await sb.auth.signOut(); S = vazio(); SNAP = new Map(); render(); },
   mes: (t) => { const d = D(UI.mes + '-01'); d.setMonth(d.getMonth() + +t.dataset.d); UI.mes = iso(d).slice(0, 7); render(); },
   post: (t) => openPost(t.dataset.id, t.dataset.src || 'cli'),
   postdel: (t) => { const src = t.dataset.src; const a = arrOf(src); const p = a.find((x) => x.id === t.dataset.id); if (src === 'clean') S.cposts = a.filter((x) => x.id !== p.id); else { S.posts = a.filter((x) => x.id !== p.id); S.reels = S.reels.filter((r) => r.post !== p.id); } log(`Excluiu o conteúdo "${p.tema}"${src === 'clean' ? ' do calendário da Clean' : ' de ' + cli().nome}`); modal(''); save(); render(); toast('Conteúdo excluído'); },
@@ -864,7 +867,7 @@ const A = {
   aprsend: async (t) => {
     t.disabled = true; const cid = cli().id; const a = S.appr[cid]; a.sent = iso(HOJE);
     a.items.forEach((i) => { const p = S.posts.find((x) => x.id === i.pid); if (p) p.status = i.dec === 'ok' ? 'aprovado' : 'ajuste'; });
-    await flush();
+    if (!(await flush())) { a.sent = null; t.disabled = false; toast('Não foi possível enviar: salve as alterações e tente novamente.'); return; }
     const { error } = await sb.rpc('enviar_aprovacao', { p_client: cid });
     if (error) { toast('Não foi possível enviar: ' + error.message); a.sent = null; t.disabled = false; return; }
     await recarregar(); toast('Respostas enviadas para a Clean');
@@ -894,20 +897,20 @@ const A = {
   },
   block: (t) => { S.blocks.push({ id: uid(), data: t.dataset.d, hora: t.dataset.h, orig: 'Bloqueio manual · ' + S.user }); log(`Bloqueou ${dm(t.dataset.d)} às ${t.dataset.h} na agenda`); modal(''); save(); render(); },
   unblock: (t) => { const b = S.blocks.find((x) => x.id === t.dataset.id); S.blocks = S.blocks.filter((x) => x.id !== b.id); log(`Liberou ${dm(b.data)} às ${b.hora} na agenda`); save(); render(); toast('Horário liberado'); },
-  remanejar: (t) => { const b = S.bookings.find((x) => x.id === t.dataset.id); modal(`<h2>Remanejar agendamento</h2><p style="margin:0">${esc(S.clients.find((c) => c.id === b.cid)?.nome)} · hoje marcado para ${DIAS[D(b.data).getDay()]}, ${dm(b.data)} às ${b.hora}</p><form class="form" data-f="reman"><input type="hidden" name="id" value="${b.id}"><div class="f2"><div class="field"><label for="rm-d">Nova data</label><input id="rm-d" type="date" name="data" class="inp" value="${b.data}" required></div><div class="field"><label for="rm-h">Novo horário</label><input id="rm-h" type="time" name="hora" class="inp" value="${b.hora}" required></div><div class="field"><label for="rm-t">Tipo</label><select id="rm-t" name="tipo" class="inp">${['Reunião', 'Captação de Reels'].map((x) => `<option${x === b.tipo ? ' selected' : ''}>${x}</option>`).join('')}</select></div><div class="field"><label for="rm-c">Cliente</label><select id="rm-c" name="cid" class="inp">${S.clients.map((c) => `<option value="${c.id}"${c.id === b.cid ? ' selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></div></div><p class="hint" style="margin:0">O evento é atualizado no Google Agenda. Avise o cliente pelo WhatsApp.</p><div class="row"><button class="btn pri">Salvar mudança</button><button class="btn" type="button" data-a="mclose">Cancelar</button></div></form>`); },
+  remanejar: (t) => { const b = S.bookings.find((x) => x.id === t.dataset.id); modal(`<h2>Remanejar agendamento</h2><p style="margin:0">${esc(S.clients.find((c) => c.id === b.cid)?.nome)} · hoje marcado para ${DIAS[D(b.data).getDay()]}, ${dm(b.data)} às ${b.hora}</p><form class="form" data-f="reman"><input type="hidden" name="id" value="${b.id}"><div class="f2"><div class="field"><label for="rm-d">Nova data</label><input id="rm-d" type="date" name="data" class="inp" value="${b.data}" min="${iso(HOJE)}" required></div><div class="field"><label for="rm-h">Novo horário</label><input id="rm-h" type="time" name="hora" class="inp" value="${b.hora}" required></div><div class="field"><label for="rm-t">Tipo</label><select id="rm-t" name="tipo" class="inp">${['Reunião', 'Captação de Reels'].map((x) => `<option${x === b.tipo ? ' selected' : ''}>${x}</option>`).join('')}</select></div><div class="field"><label for="rm-c">Cliente</label><select id="rm-c" name="cid" class="inp">${S.clients.map((c) => `<option value="${c.id}"${c.id === b.cid ? ' selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></div></div><p class="hint" style="margin:0">O evento é atualizado no Google Agenda. Avise o cliente pelo WhatsApp.</p><div class="row"><button class="btn pri">Salvar mudança</button><button class="btn" type="button" data-a="mclose">Cancelar</button></div></form>`); },
   unbook: (t) => { const b = S.bookings.find((x) => x.id === t.dataset.id); modal(`<h2>Cancelar ${esc(b.tipo.toLowerCase())}?</h2><p style="margin:0">${DIAS[D(b.data).getDay()]}, ${dm(b.data)} às ${b.hora}${adm() ? ' · ' + esc(S.clients.find((c) => c.id === b.cid)?.nome) : ''}</p><div class="row"><button class="btn pri" data-a="unbookok" data-id="${b.id}">Sim, cancelar</button><button class="btn" data-a="mclose">Voltar</button></div>`); },
-  unbookok: async (t) => { const b = S.bookings.find((x) => x.id === t.dataset.id); let aviso = ''; if (b.gid) { try { await fn('agenda', { acao: 'cancelar', id: b.id }); } catch (e) { aviso = ` (Google Agenda: ${e.message})`; } } S.bookings = S.bookings.filter((x) => x.id !== b.id); log(`Cancelou ${b.tipo.toLowerCase()} de ${S.clients.find((c) => c.id === b.cid)?.nome} em ${dm(b.data)}`); modal(''); save(); render(); toast(`Agendamento cancelado${aviso}`); },
+  unbookok: async (t) => { const b = S.bookings.find((x) => x.id === t.dataset.id); t.disabled = true; if (b.gid) { try { const r = await fn('agenda', { acao: 'cancelar', id: b.id }); if (r.configurado === false) throw new Error('a integração com o Google Agenda não está configurada'); } catch (e) { t.disabled = false; toast('Não foi possível cancelar: ' + e.message); return; } } S.bookings = S.bookings.filter((x) => x.id !== b.id); log(`Cancelou ${b.tipo.toLowerCase()} de ${S.clients.find((c) => c.id === b.cid)?.nome} em ${dm(b.data)}`); modal(''); save(); render(); toast('Agendamento cancelado'); },
   copy: async (t) => { try { await navigator.clipboard.writeText(t.dataset.v); toast('Copiado'); } catch (e) { toast('Não foi possível copiar'); } },
   onb: (t) => { const cid = cli().id; const o = [...(S.onb[cid] || [0, 0, 0, 0, 0])]; o[+t.dataset.i] = o[+t.dataset.i] ? 0 : 1; S.onb[cid] = o; log(`${o[+t.dataset.i] ? 'Marcou' : 'Desmarcou'} "${ONB[+t.dataset.i]}" no onboarding de ${cli().nome}`); save(); render(); },
   asview: (t) => { UI.cid = t.dataset.id; S.preview = true; UI.tab = 'inicio'; render(); },
   unpreview: () => { S.preview = false; UI.tab = 'clientes'; render(); },
   newkey: (t) => { const c = S.clients.find((x) => x.id === t.dataset.id); modal(`<h2>${c.key ? 'Gerar nova chave' : 'Gerar chave'} para ${esc(c.nome)}?</h2><p style="margin:0">${c.key ? 'A chave atual para de funcionar na hora e o cliente precisa entrar de novo com a nova.' : 'O cliente usa esta chave para entrar no portal.'}</p><div class="row"><button class="btn pri" data-a="newkeyok" data-id="${c.id}">Gerar</button><button class="btn" data-a="mclose">Voltar</button></div>`); },
-  newkeyok: async (t) => { t.disabled = true; const c = S.clients.find((x) => x.id === t.dataset.id); try { await flush(); const r = await fn('acesso', { acao: c.key ? 'nova_chave' : 'criar_cliente', client_id: c.id }); c.key = r.chave; adotar(c.id); log(`Gerou chave de acesso para ${c.nome}`); save(); render(); mostrarChave(c.nome, r.chave); } catch (e) { toast(e.message); modal(''); } },
+  newkeyok: async (t) => { t.disabled = true; const c = S.clients.find((x) => x.id === t.dataset.id); try { if (!(await flush())) throw new Error('há alterações que ainda não foram salvas'); const r = await fn('acesso', { acao: c.key ? 'nova_chave' : 'criar_cliente', client_id: c.id }); c.key = r.chave; adotar(c.id); log(`Gerou nova chave de acesso para ${c.nome}`); save(); render(); mostrarChave(c.nome, r.chave); } catch (e) { toast(e.message); modal(''); } },
   teamkey: (t) => modal(`<h2>Gerar nova chave para ${esc(t.dataset.v)}?</h2><p style="margin:0">A chave atual para de funcionar. Anote a nova antes de fechar esta janela.</p><div class="row"><button class="btn pri" data-a="teamkeyok" data-v="${esc(t.dataset.v)}">Gerar</button><button class="btn" data-a="mclose">Voltar</button></div>`),
   teamkeyok: async (t) => { t.disabled = true; try { const r = await fn('acesso', { acao: 'nova_chave_equipe', nome: t.dataset.v }); log(`Gerou nova chave de acesso para ${t.dataset.v}`); save(); mostrarChave(t.dataset.v, r.chave); } catch (e) { toast(e.message); modal(''); } },
   cliedit: (t) => { const c = S.clients.find((x) => x.id === t.dataset.id); modal(`<h2>Editar ${esc(c.nome)}</h2><form class="form" data-f="cliedit"><input type="hidden" name="id" value="${c.id}"><div class="f2"><div class="field"><label for="ce-n">Nome</label><input id="ce-n" name="nome" class="inp" value="${esc(c.nome)}" required></div><div class="field"><label for="ce-i">Nicho</label><input id="ce-i" name="nicho" class="inp" value="${esc(c.nicho || '')}"></div><div class="field"><label for="ce-e">E-mail</label><input id="ce-e" name="email" class="inp" value="${esc(c.email || '')}"></div><div class="field"><label for="ce-t">Telefone</label><input id="ce-t" name="tel" class="inp" value="${esc(c.tel || '')}"></div><div class="field"><label for="ce-v">Dia de vencimento</label><input id="ce-v" name="venc" type="number" min="1" max="28" class="inp" value="${c.venc}"></div><div class="field"><label for="ce-m">Mensalidade (R$)</label><input id="ce-m" name="valor" type="number" step="0.01" class="inp" value="${c.valor}"></div><div class="field"><label for="ce-s">Serviços contratados</label><input id="ce-s" name="servicos" class="inp" value="${esc(c.servicos || '')}"></div><div class="field"><label for="ce-a">Situação</label><select id="ce-a" name="ativo" class="inp"><option value="1"${c.ativo !== false ? ' selected' : ''}>Ativo</option><option value="0"${c.ativo === false ? ' selected' : ''}>Pausado (sem lembretes e sem mensalidade)</option></select></div></div><div class="field"><label for="ce-l">Local de atendimento</label><input id="ce-l" name="local" class="inp" value="${esc(c.local || '')}"></div><p class="hint" style="margin:0">Mudanças na mensalidade e no vencimento valem a partir da próxima mensalidade gerada.</p><div class="row"><button class="btn pri">Salvar</button><button class="btn" type="button" data-a="mclose">Cancelar</button><button class="btn" type="button" data-a="clidel" data-id="${c.id}" style="margin-left:auto">Excluir cliente</button></div></form>`); },
   clidel: (t) => { const c = S.clients.find((x) => x.id === t.dataset.id); modal(`<h2>Excluir ${esc(c.nome)}?</h2><p style="margin:0">Isso apaga o acesso do cliente e todos os dados dele no portal (calendário, métricas, pagamentos, feedbacks). Não dá para desfazer. Se ele só vai dar uma pausa, prefira marcar como "Pausado".</p><div class="field"><label for="del-c">Para confirmar, digite o nome do cliente</label><input id="del-c" class="inp" autocomplete="off"></div><div class="row"><button class="btn adj on" data-a="clidelok" data-id="${c.id}">Excluir para sempre</button><button class="btn" data-a="mclose">Voltar</button></div>`); },
-  clidelok: async (t) => { const c = S.clients.find((x) => x.id === t.dataset.id); if (($('#del-c')?.value || '').trim() !== c.nome) { toast('Digite o nome exatamente igual para confirmar.'); return; } t.disabled = true; try { await flush(); await fn('acesso', { acao: 'remover_cliente', client_id: c.id }); log(`Excluiu o cliente ${c.nome}`); save(); modal(''); await recarregar(); toast('Cliente excluído'); } catch (e) { toast(e.message); } },
+  clidelok: async (t) => { const c = S.clients.find((x) => x.id === t.dataset.id); if (($('#del-c')?.value || '').trim() !== c.nome) { toast('Digite o nome exatamente igual para confirmar.'); return; } t.disabled = true; try { if (!(await flush())) throw new Error('há alterações que ainda não foram salvas'); await fn('acesso', { acao: 'remover_cliente', client_id: c.id }); log(`Excluiu o cliente ${c.nome}`); save(); modal(''); await recarregar(); toast('Cliente excluído'); } catch (e) { t.disabled = false; toast(e.message); } },
   mv: (t) => { const d = S.demands.find((x) => x.id === t.dataset.id); d.col = Math.min(3, Math.max(0, d.col + +t.dataset.d)); if (d.col === 3) d.feitoEm = iso(HOJE); log(`Moveu "${d.t}" para ${COLS[d.col]}`); save(); render(); },
   dmdel: (t) => { S.demands = S.demands.filter((x) => x.id !== t.dataset.id); save(); render(); },
   qpdf: () => pdf(),
@@ -980,8 +983,8 @@ const F = {
     if (inicio <= mes) S.pays.push({ id: uid(), _chave: `pay:${id}:${mes}`, cid: id, mes, venc: `${mes}-${p2(venc)}`, valor: c.valor, pago: false, pagoEm: '', recibo: '', boleto: null });
     S.onb[id] = [0, 0, 0, 0, 0];
     log(`Cadastrou o cliente ${nome}`);
-    try { await flush(); const r = await fn('acesso', { acao: 'criar_cliente', client_id: id }); c.key = r.chave; adotar(id); UI.cid = id; BUSY.cli = 0; render(); mostrarChave(nome, r.chave); }
-    catch (e) { BUSY.cli = 0; render(); toast('Cliente salvo, mas a chave não foi criada: ' + e.message + '. Use "Gerar chave" na lista.'); }
+    try { if (!(await flush())) throw new Error('o cadastro ainda não foi salvo'); const r = await fn('acesso', { acao: 'criar_cliente', client_id: id }); c.key = r.chave; adotar(id); UI.cid = id; BUSY.cli = 0; render(); mostrarChave(nome, r.chave); }
+    catch (e) { BUSY.cli = 0; render(); toast('Não foi possível criar a chave de acesso: ' + e.message + '.'); }
   },
   cliedit: (f) => {
     const x = fd(f), c = S.clients.find((y) => y.id === x.id); const nomeAntes = c.nome;
@@ -997,7 +1000,7 @@ const F = {
     const x = fd(f), b = S.bookings.find((y) => y.id === x.id); const old = `${dm(b.data)} ${b.hora}`;
     Object.assign(b, { data: x.data, hora: x.hora, tipo: x.tipo, cid: x.cid, por: S.user });
     log(`Remanejou ${b.tipo.toLowerCase()} de ${S.clients.find((c) => c.id === b.cid)?.nome}: ${old} para ${dm(b.data)} ${b.hora}`); modal(''); save(); render();
-    try { await flush(); const r = await fn('agenda', { acao: 'mover', id: b.id }); if (r.gid && r.gid !== b.gid) { b.gid = r.gid; adotar(b.id); } toast('Agendamento remanejado'); } catch (e) { toast('Remanejado no portal. (Google Agenda: ' + e.message + ')'); }
+    try { if (!(await flush())) throw new Error('as alterações do agendamento ainda não foram salvas'); const r = await fn('agenda', { acao: 'mover', id: b.id }); if (r.gid && r.gid !== b.gid) { b.gid = r.gid; adotar(b.id); } toast('Agendamento remanejado'); } catch (e) { toast('Não foi possível sincronizar o remanejamento com o Google Agenda: ' + e.message); }
   },
   dem: (f) => { const x = fd(f); S.demands.push({ id: uid(), ...x, cid: x.cid === 'clean' ? null : x.cid, col: 0, por: S.user }); log(`Criou a demanda "${x.t}"`); save(); render(); },
   price: (f) => { const x = fd(f); S.prices.push({ id: uid(), nome: x.nome, desc: x.desc || '', preco: +x.preco || 0, un: x.un }); log(`Adicionou o serviço "${x.nome}" à tabela de valores`); save(); render(); toast('Serviço adicionado'); },

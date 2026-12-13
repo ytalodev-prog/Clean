@@ -44,8 +44,18 @@ self.addEventListener('push', (e) => {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   e.waitUntil((async () => {
+    let target = new URL('./', self.location.href).href;
+    try {
+      const requested = new URL(e.notification.data?.url || './', self.location.href);
+      if (requested.origin === self.location.origin) target = requested.href;
+    } catch (err) { /* usa a página inicial */ }
     const ws = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const w of ws) { if ('focus' in w) return w.focus(); }
-    return self.clients.openWindow('./');
+    for (const w of ws) {
+      if ('focus' in w && new URL(w.url).origin === self.location.origin) {
+        if ('navigate' in w) await w.navigate(target);
+        return w.focus();
+      }
+    }
+    return self.clients.openWindow(target);
   })());
 });
