@@ -4,7 +4,7 @@
   "private": true,
   "description": "Portal da Clean Marketing Digital",
   "engines": {
-    "node": "22.x"
+    "node": ">=22"
   },
   "scripts": {
     "dev": "node server.js",

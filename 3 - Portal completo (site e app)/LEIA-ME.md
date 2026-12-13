@@ -6,7 +6,7 @@ Auth, banco de dados, Row Level Security e arquivos.
 
 ## Executar localmente
 
-1. Instale o Node.js 22.
+1. Instale o Node.js 22 ou mais recente.
 2. Execute `npm install`.
 3. Copie `.env.example` para `.env` e preencha as configurações obrigatórias.
 4. Configure `web/config.js` com a URL e a chave anon public do Supabase.

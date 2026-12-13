@@ -4,7 +4,11 @@ const BODY_LIMIT = 1_000_000;
 
 function readBody(req, res) {
   let body = req.body;
-  if (body === undefined || body === null || body === '') return {};
+  if (body === undefined || body === '') return {};
+  if (body === null) {
+    json(res, { erro: 'Corpo da requisição inválido.' }, 400);
+    return null;
+  }
   if (Buffer.isBuffer(body)) body = body.toString('utf8');
   if (typeof body === 'string') {
     if (Buffer.byteLength(body, 'utf8') > BODY_LIMIT) {
