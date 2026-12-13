@@ -3,12 +3,12 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 
-const { getAdmin, json } = require('./api/common');
+const { getAdmin, json } = require('./server/common');
 const routes = {
-  '/api/acesso': require('./api/acesso'),
-  '/api/agenda': require('./api/agenda'),
-  '/api/ia': require('./api/ia'),
-  '/api/lembretes': require('./api/lembretes'),
+  '/api/acesso': require('./server/routes/acesso'),
+  '/api/agenda': require('./server/routes/agenda'),
+  '/api/ia': require('./server/routes/ia'),
+  '/api/lembretes': require('./server/routes/lembretes'),
 };
 
 const WEB_ROOT = path.join(__dirname, 'web');

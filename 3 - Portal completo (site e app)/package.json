@@ -1,9 +1,13 @@
 {
+  "name": "portal-clean",
+  "version": "1.0.0",
   "private": true,
+  "description": "Portal da Clean Marketing Digital",
   "engines": {
-    "node": ">=20"
+    "node": "22.x"
   },
   "scripts": {
+    "dev": "node server.js",
     "start": "node server.js"
   },
   "dependencies": {

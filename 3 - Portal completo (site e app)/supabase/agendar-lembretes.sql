@@ -1,7 +1,7 @@
 -- PORTAL CLEAN · envio diário dos lembretes (todo dia às 9h de Brasília)
 -- Antes de rodar, troque os 2 valores marcados abaixo:
---   SUA-URL-RENDER → URL pública do serviço Node.js no Render
---   SEU_CRON_TOKEN → o mesmo CRON_TOKEN configurado no Render
+--   SUA-URL-VERCEL → domínio público do projeto Vercel
+--   SEU_CRON_TOKEN → o mesmo CRON_TOKEN configurado na Vercel
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 
@@ -12,7 +12,7 @@ select cron.schedule(
   '0 12 * * *',
   $$
   select net.http_post(
-    url := 'https://SUA-URL-RENDER/api/lembretes',
+    url := 'https://SUA-URL-VERCEL/api/lembretes',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'x-cron', 'SEU_CRON_TOKEN'
