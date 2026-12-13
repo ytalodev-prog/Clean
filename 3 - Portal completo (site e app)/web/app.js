@@ -248,7 +248,7 @@ const fn = async (nome, body) => {
   });
   let result = {};
   try { result = await response.json(); } catch { /* resposta sem JSON */ }
-  if (!response.ok) throw new Error(result.erro || `Falha na API (${response.status}).`);
+  if (!response.ok) throw new Error(result?.erro || `Falha na API (${response.status}).`);
   return result;
 };
 

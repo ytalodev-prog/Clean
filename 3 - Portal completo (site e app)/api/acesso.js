@@ -23,6 +23,15 @@ function emailDe(chave) {
   return `${chave.toLowerCase()}@${DOMINIO}`;
 }
 
+function gerarChave(nome) {
+  const prefixo = String(nome || '')
+    .normalize('NFD')
+    .replace(/[^A-Za-z]/g, '')
+    .slice(0, 5)
+    .toUpperCase() || 'CLNT';
+  return `${prefixo.padEnd(4, 'X')}-${sorteio(4)}-${sorteio(4)}`;
+}
+
 async function removerArquivosCliente(admin, clientId) {
   const storage = admin.storage.from('arquivos');
   for (const pasta of ['contrato', 'boleto', 'recibo']) {
@@ -121,7 +130,7 @@ module.exports = async function acesso({ req, res, body, admin }) {
       if (docError) throw docError;
       if (!doc) return json(res, { erro: 'Cliente não encontrado.' }, 404);
       const nome = String(doc.data?.nome || body.nome || 'Cliente');
-      const chave = `${nome.normalize('NFD').replace(/[^A-Za-z]/g, '').slice(0, 5).toUpperCase() || 'CLNT'}-${sorteio(4)}-${sorteio(4)}`;
+      const chave = gerarChave(nome);
       const { data: profile, error: profileError } = await admin.from('perfis')
         .select('user_id')
         .eq('client_id', clientId)
