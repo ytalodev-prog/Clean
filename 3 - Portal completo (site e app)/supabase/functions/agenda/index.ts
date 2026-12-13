@@ -339,7 +339,8 @@ Deno.serve(async (req: Request) => {
       return json({ configurado: true, ocupados: calendar.busy });
     }
 
-    const doc = bookingDoc!;
+    const doc = bookingDoc;
+    if (!doc) return json({ erro: "Agendamento não encontrado." }, 404);
     if (!isBooking(doc.data)) {
       return json(
         { erro: "Data, horário ou tipo do agendamento inválido." },
